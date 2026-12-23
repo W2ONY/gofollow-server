@@ -1,0 +1,19 @@
+{
+  "name": "gofollow-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node setup.mjs",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  },
+  "license": "MIT"
+}

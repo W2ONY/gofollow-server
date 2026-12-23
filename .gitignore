@@ -1,0 +1,7 @@
+wrangler.jsonc
+node_modules/
+.wrangler/
+.dev.vars
+.env*
+*.p8
+.DS_Store

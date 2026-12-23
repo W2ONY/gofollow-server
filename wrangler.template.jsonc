@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gofollow",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // 没有它，Worker 访问不了别的 workers.dev 网址
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "gofollow", "database_id": "DATABASE_ID", "migrations_dir": "migrations" }],
+  "queues": {
+    "producers": [
+      { "binding": "JOBS", "queue": "gofollow-jobs" },
+      { "binding": "FORWARDS", "queue": "gofollow-forwards" }
+    ],
+    // 转发单独排队：对方服务器出故障，不拖慢自己的推送
+    "consumers": [
+      { "queue": "gofollow-jobs", "max_batch_size": 5, "max_batch_timeout": 0, "max_retries": 11 },
+      { "queue": "gofollow-forwards", "max_batch_size": 5, "max_batch_timeout": 0, "max_retries": 11 }
+    ]
+  },
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "PUSH_LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "PUSH_RELAY": "https://gofollow.gofollow-server.workers.dev",
+    "APNS_TOPIC": "app.gofollow.ios",
+    "APNS_TEAM_ID": "",
+    // Workers 直连不通时，换成中转服务器的地址
+    "APNS_PRODUCTION": "https://api.push.apple.com",
+    "APNS_SANDBOX": "https://api.sandbox.push.apple.com"
+  },
+  // 请求日志会带上通知网址里的口令，所以只留代码自己写的日志
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}
