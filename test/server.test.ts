@@ -111,6 +111,42 @@ describe("订单", () => {
     expect(JSON.stringify(sent[0]!.body).length).toBeLessThan(4096);
     expect((await status(secret)).receivedAt).toBeGreaterThan(0);
   });
+  it("存下原始交易编号、退款原因、申请退款的理由和宽限期", async () => {
+    const { secret, post } = await connect({ device: null }), grace = Date.now() + 16 * 86_400_000;
+    await post(notice("DID_FAIL_TO_RENEW", { subtype: "GRACE_PERIOD", transaction: { originalTransactionId: "10001" }, data: { signedRenewalInfo: jws({ gracePeriodExpiresDate: grace }) } }));
+    await post(notice("REFUND", { transaction: { originalTransactionId: "10001", revocationDate: Date.now(), revocationReason: 1 } }));
+    await post(notice("CONSUMPTION_REQUEST", { data: { consumptionRequestReason: "UNINTENDED_PURCHASE" } }));
+    // 类型不对的不存，订单照收
+    await post(notice("REFUND", { transaction: { originalTransactionId: 5, revocationReason: "x" }, data: { consumptionRequestReason: 3, signedRenewalInfo: jws({ gracePeriodExpiresDate: "x" }) } }));
+    expect(await deliver()).toEqual([]);
+    const details = ({ originalTransactionID, revocationReason, consumptionRequestReason, gracePeriodExpiresDate }: any) => [originalTransactionID, revocationReason, consumptionRequestReason, gracePeriodExpiresDate];
+    expect((await orders(secret)).orders.map(details)).toEqual([
+      ["10001", null, null, grace], ["10001", 1, null, null], [null, null, "UNINTENDED_PURCHASE", null], [null, null, null, null],
+    ]);
+  });
+  it("拒绝退款有自己的种类，默认不推送", async () => {
+    const { secret, post } = await connect(); await post(notice("REFUND_DECLINED", { transaction: { originalTransactionId: "10001" } })); await deliver();
+    expect((await orders(secret)).orders).toMatchObject([{ kind: "refundDeclined", type: "REFUND_DECLINED", transactionID: "20001", originalTransactionID: "10001" }]);
+    expect(sent).toEqual([]);
+    expect((await call("PUT", `/v1/devices/${TOKEN}`, { environment: "production", kinds: ["refundDeclined"] }, secret)).status).toBe(204);
+    await post(notice("REFUND_DECLINED")); await deliver();
+    expect(sent[0]!.body.aps.alert).toEqual({ "title-loc-key": "push.title.refundDeclined", "title-loc-args": ["示例"], body: "pro.monthly · United States" });
+  });
+  it("按发生时间取，晚到的旧订单也不漏", async () => {
+    const { secret, post } = await connect({ device: null }), day = 86_400_000, since = Date.now() - day;
+    // 到达的先后和发生的先后不一样
+    for (const [productId, ago] of [["today", 1000], ["old", 3 * day], ["yesterday", day - 60_000], ["edge", day]] as const) {
+      await post(notice("DID_RENEW", { transaction: { productId, purchaseDate: since + day - ago } })); await deliver();
+    }
+    const products = (page: any) => page.orders.map((order: any) => order.product);
+    const all = await orders(secret, `?since=${since}`);
+    expect(products(all)).toEqual(["today", "yesterday", "edge"]);
+    expect(all.orders.every((order: any) => order.date >= since)).toBe(true);
+    expect(products(await orders(secret, `?since=${since}&after=${all.orders[0].id}`))).toEqual(["yesterday", "edge"]);
+    expect(products(await orders(secret, `?since=${since}&latest=1`))).toEqual(["edge"]);
+    expect((await orders(secret, `?since=${Date.now() + day}&after=7`)).next).toBe(7);
+    for (const bad of ["x", "-1", "1.5", "2026-12-26T00:00:00Z"]) expect((await call("GET", `/v1/orders?since=${bad}`, undefined, secret)).status).toBe(400);
+  });
   it("Apple 重发时不重复计单，也不重复推送", async () => {
     const { secret, post } = await connect(), same = notice();
     await post(same); await deliver(); await post(same); await deliver();
@@ -177,6 +213,10 @@ describe("订单", () => {
     const first = await orders(secret), second = await orders(secret, `?after=${first.next}`);
     expect([first.orders.length, first.hasMore, second.orders.length, second.hasMore]).toEqual([200, true, 50, false]);
     expect((await orders(secret, `?after=${second.next}`)).next).toBe(second.next);
+    // 按时间取也照样分页；升级前存下的订单，新字段是 null
+    const recent = await orders(secret, "?since=11"), rest = await orders(secret, `?since=11&after=${recent.next}`);
+    expect([recent.orders.length, recent.hasMore, recent.orders[0].date, rest.orders.length, rest.hasMore]).toEqual([200, true, 11, 40, false]);
+    expect(first.orders[0]).toMatchObject({ originalTransactionID: null, revocationReason: null, consumptionRequestReason: null, gracePeriodExpiresDate: null });
   });
   it("30 天后删除", async () => {
     const { secret, post } = await connect(); await post(notice()); await deliver();
@@ -194,7 +234,7 @@ describe("种类", () => {
     ["SUBSCRIBED", "INITIAL_BUY", { offerDiscountType: "FREE_TRIAL" }, "trial"], ["SUBSCRIBED", "INITIAL_BUY", { inAppOwnershipType: "FAMILY_SHARED" }, "shared"],
     ["DID_CHANGE_RENEWAL_PREF", "UPGRADE", {}, "upgrade"], ["DID_CHANGE_RENEWAL_PREF", "DOWNGRADE", {}, "other"],
     ["DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", {}, "cancel"], ["DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", {}, "other"],
-    ["DID_FAIL_TO_RENEW", undefined, {}, "billing"], ["REFUND", undefined, {}, "refund"], ["CONSUMPTION_REQUEST", undefined, {}, "refundRequest"], ["新类型", undefined, {}, "other"],
+    ["DID_FAIL_TO_RENEW", undefined, {}, "billing"], ["REFUND", undefined, {}, "refund"], ["CONSUMPTION_REQUEST", undefined, {}, "refundRequest"], ["REFUND_DECLINED", undefined, {}, "refundDeclined"], ["新类型", undefined, {}, "other"],
   ])("%s %s %j → %s", (notificationType, subtype, transaction, kind) => { expect(kindOf({ notificationType, subtype } as any, transaction)).toBe(kind); });
 });
 

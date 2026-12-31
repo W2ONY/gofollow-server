@@ -12,7 +12,7 @@ export interface Notification {
   subtype?: string;
   notificationUUID: string;
   signedDate: number;
-  data?: { appAppleId?: number; bundleId?: string; environment?: string; signedTransactionInfo?: string };
+  data?: { appAppleId?: number; bundleId?: string; environment?: string; signedTransactionInfo?: string; signedRenewalInfo?: string; consumptionRequestReason?: string };
   summary?: { appAppleId?: number; bundleId?: string; environment?: string };
   appData?: { appAppleId?: number; bundleId?: string; environment?: string };
   externalPurchaseToken?: { appAppleId?: number; bundleId?: string };
@@ -21,6 +21,7 @@ export interface Notification {
 
 export interface Transaction {
   transactionId?: string;
+  originalTransactionId?: string;
   bundleTransactionId?: string;
   productId?: string;
   price?: number;
@@ -31,6 +32,11 @@ export interface Transaction {
   inAppOwnershipType?: string;
   purchaseDate?: number;
   revocationDate?: number;
+  revocationReason?: number;
+}
+
+export interface Renewal {
+  gracePeriodExpiresDate?: number;
 }
 
 /** 签名不对，重试也不会变好 */
@@ -75,6 +81,12 @@ function parse(jws: string) {
 export function readTransaction(notification: Notification): Transaction | undefined {
   const body = notification.data?.signedTransactionInfo?.split(".")[1];
   return body ? decode<Transaction>(body) : undefined;
+}
+
+/** 续订信息只有自动续期订阅的通知才带 */
+export function readRenewal(notification: Notification): Renewal | undefined {
+  const body = notification.data?.signedRenewalInfo?.split(".")[1];
+  return body ? decode<Renewal>(body) : undefined;
 }
 
 function decode<T>(part: string): T {

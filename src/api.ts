@@ -148,15 +148,22 @@ async function testDevice(request: Request, env: Env, hub: number, token: string
   return Response.json(result.ok ? { sent: true } : { sent: false, reason: result.reason });
 }
 
-/** 从旧到新，每次最多 200 条；`next` 用作下一次的 after。带 latest 时只给最近几条，从新到旧 */
+/**
+ * 从旧到新，每次最多 200 条；`next` 用作下一次的 after。带 latest 时只给最近几条，从新到旧。
+ * since 只留发生时间（返回的 date）不早于它的；翻页仍按编号走，所以晚到的旧订单不会漏，也不会重复。
+ */
 async function orders(env: Env, hub: number, url: URL): Promise<Response> {
-  const after = Number(url.searchParams.get("after") ?? 0);
-  if (!Number.isSafeInteger(after) || after < 0) throw new Refusal(400, "after");
-  const latest = Number(url.searchParams.get("latest") ?? 0);
-  if (!Number.isSafeInteger(latest) || latest < 0 || latest > PAGE) throw new Refusal(400, "latest");
+  const number = (name: string, most = Number.MAX_SAFE_INTEGER) => {
+    const value = Number(url.searchParams.get(name) ?? 0);
+    if (!Number.isSafeInteger(value) || value < 0 || value > most) throw new Refusal(400, name);
+    return value;
+  };
+  const after = number("after"), latest = number("latest", PAGE), since = number("since");
   const { results } = await env.DB.prepare(`SELECT id, apple_id AS app, kind, type, subtype, sandbox, product_id AS product, transaction_id AS transactionID,
-    bundle_transaction_id AS bundleTransactionID, price, currency, quantity, region, happened_at AS date FROM events WHERE hub_id = ? AND id > ? ORDER BY id ${latest ? "DESC" : ""} LIMIT ?`)
-    .bind(hub, after, latest || PAGE + 1).all<{ id: number; sandbox: number }>();
+    original_transaction_id AS originalTransactionID, bundle_transaction_id AS bundleTransactionID, price, currency, quantity, region, happened_at AS date,
+    revocation_reason AS revocationReason, consumption_request_reason AS consumptionRequestReason, grace_period_expires_at AS gracePeriodExpiresDate
+    FROM events WHERE hub_id = ? AND id > ? AND happened_at >= ? ORDER BY id ${latest ? "DESC" : ""} LIMIT ?`)
+    .bind(hub, after, since, latest || PAGE + 1).all<{ id: number; sandbox: number }>();
   const page = results.slice(0, PAGE);
   return Response.json({ orders: page.map((order) => ({ ...order, sandbox: !!order.sandbox })), next: Math.max(after, ...page.map((order) => order.id)), hasMore: results.length > PAGE });
 }

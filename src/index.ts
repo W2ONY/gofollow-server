@@ -17,7 +17,7 @@ export default {
       if (device && request.method === "POST") return await relay(request, env, device);
       if (url.pathname.startsWith("/v1/")) return await handleAPI(request, env, url);
       // 手机靠它认出这是够追的服务器
-      return url.pathname === "/" ? Response.json({ service: "gofollow", version: 1 }) : new Response(null, { status: 404 });
+      return url.pathname === "/" ? Response.json({ service: "gofollow", version: 2 }) : new Response(null, { status: 404 });
     } catch (error) {
       console.error("request", error instanceof Error ? error.message : error);
       return Response.json({ error: "server" }, { status: 500 });

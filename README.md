@@ -77,13 +77,40 @@ The first run opens your browser so you can sign in to Cloudflare and authorize 
 | `PUT /v1/devices/<令牌>`      | `{ environment, locale, timezone, kinds?, hidesAmount?, quietFrom?, quietTo? }`。`environment` 是 `production` 或 `sandbox`       |
 | `DELETE /v1/devices/<令牌>`   | 不再推送到这台手机                                                                                                               |
 | `POST /v1/devices/<令牌>/test` | 发一条测试推送，返回 APNs 的答复                                                                                                |
-| `GET /v1/orders?after=<id>`   | 从旧到新，每次最多 200 条。下次用返回的 `next`。改用 `?latest=<条数>` 时从新到旧 |
-| `GET /`                       | `{ "service": "gofollow", "version": 1 }`，App 靠它认出够追的服务器。不用口令 |
+| `GET /v1/orders?after=<id>`   | 从旧到新，每次最多 200 条，返回 `{ orders, next, hasMore }`。下次用返回的 `next`。改用 `?latest=<条数>` 时从新到旧，最多 200。加 `since=<毫秒>` 只要这个时间之后的，见下面“订单” |
+| `GET /`                       | `{ "service": "gofollow", "version": 2 }`，App 靠它认出够追的服务器。不用口令。`version` 从 2 起才有 `since`、订单的四个新字段和 `refundDeclined` |
 | `POST /push/<令牌>`           | 替自建服务器转交推送。不用口令，每个令牌每分钟最多 60 次 |
 
 `problem`：`version1` 表示后台选成了旧版通知，`bundleMismatch` 表示网址填到了别的 App。
 
 推送标题用编号 `push.title.<种类>`（参数是 App 名称），由手机翻译；正文由服务器按手机的语言拼好“商品 · 金额 · 地区”。种类见 `src/kinds.ts`。
+
+`refundDeclined`（Apple 拒绝了退款申请，`REFUND_DECLINED`）默认不推送，手机在 `kinds` 里选了才推。`version` 为 1 的服务器不认识它，`kinds` 里带上会被拒绝（400 `kinds`）。
+
+### 订单
+
+每条订单的字段。没有的一律是 `null`。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | 整数 | 入库的顺序，翻页用 |
+| `app` | 字符串 | Apple ID |
+| `kind` | 字符串 | 种类，见 `src/kinds.ts` |
+| `type`、`subtype` | 字符串 | Apple 的 `notificationType` 和 `subtype` 原文 |
+| `sandbox` | 布尔 | |
+| `product` | 字符串 | 商品 ID |
+| `transactionID` | 字符串 | |
+| `originalTransactionID` | 字符串 | 同一份订阅的各次扣费、扣费失败、退款都相同，用它把扣费失败和之后的续订对上。非订阅商品通常等于 `transactionID` |
+| `bundleTransactionID` | 字符串 | |
+| `price`、`currency`、`quantity`、`region` | 整数、字符串、整数、字符串 | `price` 是千分之一单位 |
+| `date` | 整数，毫秒 | 发生时间。购买、订阅、试用、续订、升级是扣款时间（`purchaseDate`），退款是撤销时间（`revocationDate`），其余是通知签发时间 |
+| `revocationReason` | 整数 | Apple 给的退款原因：`0` 其他原因（如误买），`1` App 有问题，`2` 顾客升级到了包含这个商品的订阅套餐（这时 `subtype` 是 `BUNDLE_PLAN_CHANGE`，不是顾客要求的退款）。只有交易被撤销时才有 |
+| `consumptionRequestReason` | 字符串 | 顾客申请退款时选的理由：`UNINTENDED_PURCHASE`、`FULFILLMENT_ISSUE`、`UNSATISFIED_WITH_PURCHASE`、`LEGAL`、`OTHER`。只有 `refundRequest` 有 |
+| `gracePeriodExpiresDate` | 整数，毫秒 | 宽限期到期时间。只有订阅处在宽限期里时才有，通常是 `subtype` 为 `GRACE_PERIOD` 的 `billing` |
+
+后四个新字段从 0003 号迁移起才存，升级前收到的订单是 `null`。
+
+**按时间取。** `since=<毫秒>` 只返回 `date` 不早于它的订单，可以和 `after`、`latest` 一起用。`date` 不随 `id` 递增（Apple 重发或晚到的通知，扣款时间可能早于前面的订单），所以筛选看 `date`，翻页仍看 `id`：第一次 `?since=<昨天零点>`，`hasMore` 为真就带上 `&after=<next>` 接着取，直到为假；之后定时用 `?since=<昨天零点>&after=<上次的 next>` 只取新到的。晚到的订单编号更大，这样不会漏，也不会重复。`since` 只收毫秒数，别的写法返回 400 `since`。
 
 ## 规则
 

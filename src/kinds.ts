@@ -2,7 +2,7 @@ import type { Notification, Transaction } from "./apple";
 
 export const KINDS = [
   "purchase", "subscribe", "trial", "renew", "upgrade", "refund", "refundReversed",
-  "billing", "refundRequest", "cancel", "expire", "shared", "test", "other",
+  "billing", "refundRequest", "refundDeclined", "cancel", "expire", "shared", "test", "other",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -33,6 +33,7 @@ export function kindOf({ notificationType: type, subtype }: Notification, transa
     case "REFUND": return "refund";
     case "REFUND_REVERSED": return "refundReversed";
     case "CONSUMPTION_REQUEST": return "refundRequest";
+    case "REFUND_DECLINED": return "refundDeclined";
     case "TEST": return "test";
     default: return "other";
   }

@@ -1,4 +1,4 @@
-import { InvalidSignature, readNotification, readTransaction } from "./apple";
+import { InvalidSignature, readNotification, readRenewal, readTransaction } from "./apple";
 import { type Env, type Forward, type Job, retryDelay } from "./env";
 import { kindOf } from "./kinds";
 import { regionOf } from "./regions";
@@ -41,18 +41,20 @@ async function receive(env: Env, { hub, app, jws }: Extract<Job, { task: "notice
     return;
   }
 
-  const transaction = readTransaction(notice);
+  const transaction = readTransaction(notice), renewal = readRenewal(notice);
   const { environment } = source as { environment?: string };
   const kind = kindOf(notice, transaction);
   // 续订通知的购买时间就是扣款时间；退款看撤销时间；其余看通知签发时间
   const happened = kind === "refund" ? transaction?.revocationDate : ["purchase", "subscribe", "trial", "renew", "upgrade"].includes(kind) ? transaction?.purchaseDate : undefined;
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO events
-      (hub_id, apple_id, uuid, kind, type, subtype, sandbox, product_id, transaction_id, bundle_transaction_id, price, currency, quantity, region, happened_at, received_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (hub_id, apple_id, uuid, kind, type, subtype, sandbox, product_id, transaction_id, bundle_transaction_id, price, currency, quantity, region, happened_at, received_at,
+      original_transaction_id, revocation_reason, consumption_request_reason, grace_period_expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(hub, app, notice.notificationUUID, kind, notice.notificationType, notice.subtype ?? null, environment?.toLowerCase() === "sandbox" ? 1 : 0,
         transaction?.productId ?? null, transaction?.transactionId ?? null, transaction?.bundleTransactionId ?? null, transaction?.price ?? null,
-        transaction?.currency ?? null, transaction?.quantity ?? null, regionOf(transaction?.storefront), happened ?? notice.signedDate, now),
+        transaction?.currency ?? null, transaction?.quantity ?? null, regionOf(transaction?.storefront), happened ?? notice.signedDate, now,
+        text(transaction?.originalTransactionId), whole(transaction?.revocationReason), text(notice.data?.consumptionRequestReason), whole(renewal?.gracePeriodExpiresDate)),
     env.DB.prepare("UPDATE apps SET received_at = ?, problem = NULL WHERE hub_id = ? AND apple_id = ?").bind(now, hub, app),
   ]);
   const event = await env.DB.prepare("SELECT id, dispatched_at FROM events WHERE hub_id = ? AND apple_id = ? AND uuid = ?")
@@ -64,6 +66,10 @@ async function receive(env: Env, { hub, app, jws }: Extract<Job, { task: "notice
   if (wanted.length) await env.JOBS.sendBatch(wanted.map(({ token }) => ({ body: { task: "push", event: event.id, device: token } })));
   await env.DB.prepare("UPDATE events SET dispatched_at = ? WHERE id = ?").bind(now, event.id).run();
 }
+
+// 新加的字段只收类型对的，Apple 以后改了格式也不至于整条存不进去
+const text = (value: unknown) => (typeof value === "string" ? value : null);
+const whole = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : null);
 
 /** 把 Apple 的原文一字不改地交给用户原来的服务器 */
 export async function handleForward(env: Env, { body: job, attempts }: Message<Forward>): Promise<void> {
